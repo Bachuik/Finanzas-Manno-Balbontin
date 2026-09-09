@@ -152,15 +152,23 @@ const EXPENSE_CATS = [
   {id:"libreria",    label:"Librería",       emoji:"📖", color:"#a78bfa"},
 ];
 const INCOME_CATS = [
-  {id:"sueldo_martin",   label:"Sueldo Martín",     emoji:"💼"},
-  {id:"sueldo_sole",     label:"Sueldo Sole",        emoji:"👩‍💼"},
-  {id:"anses",           label:"Anses Sole",         emoji:"🏛️"},
-  {id:"seguros",         label:"Seguros (Juan)",     emoji:"🛡️"},
-  {id:"trading",         label:"Trading",            emoji:"📈"},
-  {id:"devolucion",      label:"Devolución",         emoji:"↩️"},
-  {id:"banda_ingreso",   label:"Shows",              emoji:"🎤"},
-  {id:"inversiones_rdo", label:"Rdto. Inversiones",  emoji:"💰"},
-  {id:"otro_ingreso",    label:"Otro",               emoji:"➕"},
+  {id:"sueldo_martin",   label:"Ingresos Martín",   emoji:"💼", group:"martin"},
+  {id:"banda_ingreso",   label:"Shows",             emoji:"🎤", group:"martin"},
+  {id:"seguros",         label:"Seguros (Juan)",    emoji:"🛡️", group:"martin"},
+  {id:"sueldo_sole",     label:"Ingresos Sole",     emoji:"👩‍💼", group:"sole"},
+  {id:"anses",           label:"Anses Sole",        emoji:"🏛️", group:"sole"},
+  {id:"trading",         label:"Trading",           emoji:"📈", group:"otros"},
+  {id:"devolucion",      label:"Devolución",        emoji:"↩️", group:"otros"},
+  {id:"inversiones_rdo", label:"Rdto. Inversiones", emoji:"💰", group:"otros"},
+  {id:"otro_ingreso",    label:"Otro",              emoji:"➕", group:"otros"},
+];
+
+// Income group definitions
+const INCOME_GROUPS = [
+  {id:"martin", label:"Ingresos Martín", emoji:"💼", color:"#3b82f6",
+   cats:["sueldo_martin","banda_ingreso","seguros"]},
+  {id:"sole",   label:"Ingresos Sole",   emoji:"👩‍💼", color:"#ec4899",
+   cats:["sueldo_sole","anses"]},
 ];
 const MEDIOS = ["Efectivo","Visa","Mastercard","MercadoPago","Carrefour"];
 const MEDIO_COLORS = {Efectivo:"#4ade80",Visa:"#60a5fa",Mastercard:"#f97316",MercadoPago:"#818cf8",Carrefour:"#fb7185"};
@@ -443,18 +451,19 @@ function buildHome() {
   );
 
   let content;
-  if(state.homeTab==="resumen") content = buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,monthCuotas);
+  if(state.homeTab==="resumen") content = buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,monthCuotas,totalIncome);
   else if(state.homeTab==="movimientos") content = buildMovimientos(monthTxs,monthCuotas);
   else content = buildCuotasPanel(state.transactions);
 
   return h("div",{class:"screen"}, header, fabs, tabs, h("div",{class:"content"},content));
 }
 
-function buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,monthCuotas) {
+function buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,monthCuotas,totalIncome) {
   const wrap = h("div",{});
   if(!catBreakdown.length) { wrap.appendChild(h("div",{class:"empty"},"Sin gastos este mes todavía")); return wrap; }
 
   if(!state.openCat) state.openCat = null;
+  if(!state.openIncGroup) state.openIncGroup = null;
 
   catBreakdown.forEach(c=>{
     const pct = totalExpense>0?Math.round(c.total/totalExpense*100):0;
@@ -523,6 +532,67 @@ function buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,m
       const nums=h("div",{class:"cat-nums"},h("span",{class:"cat-amount"},fmtMoney(total)),h("span",{class:"cat-pct"},pct+"%"));
       const bar=h("div",{class:"bar-bg"},h("div",{class:"bar-fill",style:{width:pct+"%",background:MEDIO_COLORS[medio]||"#94a3b8"}}));
       wrap.appendChild(h("div",{class:"cat-row"},top,nums,bar));
+    });
+  }
+
+  // ── INGRESOS POR GRUPO ─────────────────────────────────────
+  const incTxs = monthTxs.filter(t=>t.type==="income");
+  if(incTxs.length > 0) {
+    wrap.appendChild(h("div",{class:"section-title"},"Ingresos del mes"));
+
+    // Grouped: Martín y Sole
+    INCOME_GROUPS.forEach(g=>{
+      const groupTxs = incTxs.filter(t=>g.cats.includes(t.category));
+      if(!groupTxs.length) return;
+      const groupTotal = groupTxs.reduce((s,t)=>s+t.amount,0);
+      const isOpen = state.openIncGroup===g.id;
+      const pct = totalIncome>0?Math.round(groupTotal/totalIncome*100):0;
+
+      const row = h("div",{class:"cat-row",style:{cursor:"pointer"}},
+        h("div",{class:"cat-top"},h("span",{class:"cat-emoji"},g.emoji),h("span",{class:"cat-name"},g.label)),
+        h("div",{class:"cat-nums"},
+          h("span",{class:"cat-amount",style:{color:"#4ade80"}},fmtMoney(groupTotal)),
+          h("div",{style:{display:"flex",alignItems:"center",gap:"6px"}},
+            h("span",{class:"cat-pct"},pct+"%"),
+            h("span",{style:{fontSize:"11px",color:"#475569"}},isOpen?"▲":"▼")
+          )
+        ),
+        h("div",{class:"bar-bg"},h("div",{class:"bar-fill",style:{width:pct+"%",background:g.color}}))
+      );
+      row.onclick=()=>{ state.openIncGroup=isOpen?null:g.id; render(); };
+      wrap.appendChild(row);
+
+      if(isOpen) {
+        const panel = h("div",{style:{background:"#0d1f0d",border:"1px solid "+g.color+"44",borderRadius:"12px",padding:"12px",marginBottom:"8px",marginTop:"-4px"}});
+        groupTxs.sort((a,b)=>b.amount-a.amount).forEach(t=>{
+          const cat = INCOME_CATS.find(c=>c.id===t.category);
+          panel.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 0",borderBottom:"1px solid #1a2e1a"}},
+            h("div",{},
+              h("span",{style:{display:"block",fontSize:"13px",color:"#e2e8f0"}},t.detail||cat?.label||""),
+              h("span",{style:{fontSize:"11px",color:"#475569"}},cat?.label||"")
+            ),
+            h("span",{style:{fontSize:"13px",fontWeight:"700",color:"#4ade80"}},fmtMoney(t.amount))
+          ));
+        });
+        panel.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",padding:"8px 0 2px",marginTop:"4px"}},
+          h("span",{style:{fontSize:"13px",fontWeight:"700",color:"#64748b"}},"Total"),
+          h("span",{style:{fontSize:"14px",fontWeight:"800",color:g.color}},fmtMoney(groupTotal))
+        ));
+        wrap.appendChild(panel);
+      }
+    });
+
+    // Sueltos: trading, devolucion, inversiones, otro
+    const sueltosCats = ["trading","devolucion","inversiones_rdo","otro_ingreso"];
+    const sueltosTxs = incTxs.filter(t=>sueltosCats.includes(t.category));
+    sueltosTxs.forEach(t=>{
+      const cat = INCOME_CATS.find(c=>c.id===t.category);
+      const pct = totalIncome>0?Math.round(t.amount/totalIncome*100):0;
+      wrap.appendChild(h("div",{class:"cat-row"},
+        h("div",{class:"cat-top"},h("span",{class:"cat-emoji"},cat?.emoji||"➕"),h("span",{class:"cat-name"},t.detail||cat?.label||"")),
+        h("div",{class:"cat-nums"},h("span",{class:"cat-amount",style:{color:"#4ade80"}},fmtMoney(t.amount)),h("span",{class:"cat-pct"},pct+"%")),
+        h("div",{class:"bar-bg"},h("div",{class:"bar-fill",style:{width:pct+"%",background:"#10b981"}}))
+      ));
     });
   }
 
@@ -760,14 +830,54 @@ function buildAddIncome() {
       render();
     }, 1100);
   };
+
+  // Build grouped income category grid
+  function buildIncomeGrid() {
+    const wrap = h("div",{class:"section"});
+    wrap.appendChild(h("div",{class:"section-label"},"¿Qué ingreso?"));
+
+    // Groups: Martín, Sole
+    INCOME_GROUPS.forEach(g=>{
+      wrap.appendChild(h("div",{style:{fontSize:"11px",fontWeight:"700",color:g.color,textTransform:"uppercase",letterSpacing:"0.5px",margin:"8px 0 6px"}},g.emoji+" "+g.label));
+      const row = h("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap",marginBottom:"8px"}});
+      INCOME_CATS.filter(c=>g.cats.includes(c.id)).forEach(c=>{
+        const isSelected = f.cat?.id===c.id;
+        const btn = h("button",{class:"inc-cat-btn"+(isSelected?" selected":""),
+          style:{flex:"1",minWidth:"80px",background:isSelected?g.color+"33":"#0f2918",borderColor:isSelected?g.color:"#14532d"},
+          onclick:()=>{ state.inc.cat=c; render(); }},
+          h("span",{class:"cat-btn-emoji"},c.emoji),
+          h("span",{class:"cat-btn-label"},c.label)
+        );
+        row.appendChild(btn);
+      });
+      wrap.appendChild(row);
+    });
+
+    // Sueltos
+    wrap.appendChild(h("div",{style:{fontSize:"11px",fontWeight:"700",color:"#64748b",textTransform:"uppercase",letterSpacing:"0.5px",margin:"8px 0 6px"}},"➕ Otros"));
+    const othersRow = h("div",{style:{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:"8px"}});
+    INCOME_CATS.filter(c=>c.group==="otros").forEach(c=>{
+      const isSelected = f.cat?.id===c.id;
+      const btn = h("button",{class:"inc-cat-btn"+(isSelected?" selected":""),
+        onclick:()=>{ state.inc.cat=c; render(); }},
+        h("span",{class:"cat-btn-emoji"},c.emoji),
+        h("span",{class:"cat-btn-label"},c.label)
+      );
+      if(isSelected) { btn.style.background="#14532d"; btn.style.borderColor="#16a34a"; }
+      othersRow.appendChild(btn);
+    });
+    wrap.appendChild(othersRow);
+    return wrap;
+  }
+
   return buildForm({
     headerBg:"#052e16", title:"Nuevo Ingreso", savedBg:"#166534", savedColor:"#4ade80",
     saved:f.saved, onBack:()=>setState({view:"home",inc:{...state.inc,saved:false}}),
     body: [
       buildFormDate(f,"inc"),
-      buildCatGrid(f,"inc",INCOME_CATS,"inc-cat-btn"),
+      buildIncomeGrid(),
       buildAmountInput(f,"inc"),
-      buildDetailInput(f,"inc","ej: Sueldo mayo..."),
+      buildDetailInput(f,"inc","ej: Sueldo septiembre..."),
       buildSaveBtn("Guardar ingreso","#16a34a",()=>!state.inc.cat||!state.inc.amount,onSave)
     ]
   });
