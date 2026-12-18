@@ -228,6 +228,7 @@ async function loadData() {
         category: r.category, amount: r.amount,
         medio: r.medio, detail: r.detail
       }));
+      remapped.forEach(r=>syncedIds.add(r.id));
       state.transactions = [...SEED_DATA, ...remapped];
     } else {
       state.transactions = [...SEED_DATA];
@@ -255,22 +256,52 @@ async function loadData() {
   render();
 }
 
-async function saveTx() {
-  const newTxs = state.transactions.filter(t=>t.id>1700000000500);
-  if(newTxs.length > 0) {
-    const rows = newTxs.map(t => ({
-      id: Math.floor(t.id), 
-      type: t.type, 
-      date: t.date,
-      category: t.category, 
-      amount: t.amount,
-      medio: t.medio||null, 
-      detail: t.detail||null
-    }));
-    const {error} = await _supa.from("transactions").upsert(rows);
-    if(error) console.error("Supabase saveTx error:", error.message, error);
+const syncedIds = new Set();
+let syncChain = Promise.resolve();
+function showSyncBanner(msg) {
+  let el = document.getElementById("sync-banner");
+  if(!msg) { if(el) el.remove(); return; }
+  if(!el) {
+    el = document.createElement("div"); el.id = "sync-banner";
+    el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;background:#dc2626;color:#fff;padding:12px 14px;font:600 14px sans-serif;text-align:center;cursor:pointer";
+    el.onclick = () => saveTx();
+    document.body.appendChild(el);
   }
+  el.textContent = msg;
 }
+function toRow(t) {
+  return { id: Math.floor(t.id), type: t.type, date: t.date, category: t.category,
+    amount: Math.round(Number(t.amount)), medio: t.medio||null, detail: t.detail||null };
+}
+function saveTx() {
+  syncChain = syncChain.then(doSaveTx).catch(e=>console.error(e));
+  return syncChain;
+}
+async function doSaveTx() {
+  const pending = state.transactions.filter(t=>t.id>1700000000500 && !syncedIds.has(t.id));
+  if(pending.length === 0) { showSyncBanner(null); return; }
+  let failed = 0;
+  const rows = pending.map(t=>({t,row:toRow(t)}));
+  const bad = rows.filter(r=>!Number.isFinite(r.row.amount) || !r.row.date || !r.row.category);
+  bad.forEach(r=>console.error("Fila inválida, no se guarda:", r.t));
+  failed += bad.length;
+  const good = rows.filter(r=>!bad.includes(r));
+  if(good.length) {
+    let res; try { res = await _supa.from("transactions").upsert(good.map(r=>r.row)); } catch(e) { res = {error:e}; }
+    if(!res.error) good.forEach(r=>syncedIds.add(r.t.id));
+    else {
+      console.error("Supabase saveTx error (lote):", res.error.message, res.error);
+      for(const r of good) {
+        let r2; try { r2 = await _supa.from("transactions").upsert(r.row); } catch(e) { r2 = {error:e}; }
+        if(!r2.error) syncedIds.add(r.t.id);
+        else { failed++; console.error("No se pudo guardar:", r.row, r2.error.message); }
+      }
+    }
+  }
+  showSyncBanner(failed ? "⚠️ "+failed+" gasto(s) NO se guardaron en la nube. Tocá acá para reintentar" : null);
+}
+window.addEventListener("online", ()=>saveTx());
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) saveTx(); });
 
 async function saveCuotas() {
   // Delete all and reinsert
@@ -1375,7 +1406,7 @@ function buildEditTx() {
         id:Math.floor(tx.id),type:updated.type,date:updated.date,
         category:updated.category,amount:updated.amount,
         medio:updated.medio||null,detail:updated.detail||null
-      }).then(({error})=>{ if(error) console.error("Edit error:",error.message); });
+      }).then(({error})=>{ if(error){ console.error("Edit error:",error.message); showSyncBanner("⚠️ No se pudo guardar la edición. Reintentá"); } });
     }
     saveBtn.textContent="✓ Guardado";
     saveBtn.style.background="#16a34a";
