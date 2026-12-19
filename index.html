@@ -474,7 +474,7 @@ function buildHome() {
     h("button",{class:"fab",style:{background:"#f59e0b",color:"#111",flex:"1",padding:"13px 6px",borderRadius:"14px",border:"none",fontSize:"13px",fontWeight:"700",fontFamily:"'Syne',sans-serif",letterSpacing:"-.3px"},onclick:()=>setState({view:"addTarjeta"})},"💳 Tarjeta")
   );
 
-  const tabNames = {resumen:"Resumen",movimientos:"Movimientos",buscar:"🔎 Boris",cuotas:"Mis Cuotas"};
+  const tabNames = {resumen:"Resumen",movimientos:"Movimientos",cuotas:"Mis Cuotas"};
   const tabs = h("div",{class:"tabs"},
     ...Object.entries(tabNames).map(([k,v])=>
       h("button",{class:"tab"+(state.homeTab===k?" active":""),onclick:()=>setState({homeTab:k})},v)
@@ -484,7 +484,6 @@ function buildHome() {
   let content;
   if(state.homeTab==="resumen") content = buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,monthCuotas,totalIncome);
   else if(state.homeTab==="movimientos") content = buildMovimientos(monthTxs,monthCuotas);
-  else if(state.homeTab==="buscar") content = buildBuscar(monthTxs,monthCuotas);
   else content = buildCuotasPanel(state.transactions);
 
   return h("div",{class:"screen"}, header, fabs, tabs, h("div",{class:"content"},content));
@@ -580,7 +579,7 @@ function buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,m
     if(isOpen) {
       const txs = monthTxs.filter(t=>t.type==="expense"&&t.category===c.id);
       const cuotas = (monthCuotas||[]).filter(q=>q.category===c.id);
-      const allItems = [...txs.map(t=>({label:t.detail||c.label,amount:t.amount,medio:t.medio,isCuota:false,tx:t})),
+      const allItems = [...txs.map(t=>({label:t.detail||c.label,amount:t.amount,medio:t.medio,isCuota:false,tx:t,date:t.date})),
                        ...cuotas.map(q=>({label:(q.detail||c.label)+" ("+q.cuotaNum+"/"+q.totalCuotas+")",amount:q.amount,medio:q.medio,isCuota:true}))];
 
       const panel = h("div",{style:{background:"#13131f",border:"1px solid "+c.color+"44",borderRadius:"12px",padding:"12px",marginBottom:"8px",marginTop:"-4px"}});
@@ -588,17 +587,44 @@ function buildResumen(catBreakdown,totalExpense,medios,impuestosTotal,monthTxs,m
       if(!allItems.length) {
         panel.appendChild(h("div",{style:{color:"#475569",fontSize:"13px"}},"Sin movimientos"));
       } else {
-        allItems.forEach(item=>{
-          const row = h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 0",borderBottom:"1px solid #1e293b"}},
+        const mkRow = (item,showDate)=>h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 0",borderBottom:"1px solid #1e293b"}},
             h("div",{style:{flex:"1",minWidth:"0"}},
               h("span",{style:{display:"block",fontSize:"13px",color:"#e2e8f0",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},
-                (item.isCuota?"🔁 ":"")+item.label),
+                (item.isCuota?"🔁 ":"")+(showDate&&item.date?item.date.split("-").reverse().slice(0,2).join("/")+" · ":"")+item.label),
               h("span",{style:{fontSize:"11px",color:"#475569"}},item.medio||"")
             ),
             h("span",{style:{fontSize:"13px",fontWeight:"700",color:"#f87171",marginLeft:"8px",flexShrink:"0"}},fmtMoney(item.amount)),
             ...(item.tx?[editBtnFor(item.tx)]:[])
           );
-          panel.appendChild(row);
+        // agrupar compras repetidas (mismo nombre, 2 o más)
+        const groups = {};
+        allItems.forEach(it=>{ if(!it.isCuota){ const k=normTxt(it.label).trim(); (groups[k]=groups[k]||[]).push(it); } });
+        const done = new Set();
+        allItems.forEach(item=>{
+          const k = normTxt(item.label).trim();
+          const g = !item.isCuota && groups[k];
+          if(g && g.length>=2) {
+            if(done.has(k)) return;
+            done.add(k);
+            const gKey = c.id+"|"+k;
+            const gOpen = state.openGroup===gKey;
+            const gTotal = g.reduce((s,x)=>s+x.amount,0);
+            const head = h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:"1px solid #1e293b",cursor:"pointer"}},
+              h("div",{style:{flex:"1",minWidth:"0"}},
+                h("span",{style:{display:"block",fontSize:"13px",fontWeight:"700",color:"#e2e8f0"}},"📂 "+item.label+" ("+g.length+" compras)"),
+                h("span",{style:{fontSize:"11px",color:"#475569"}},"Tocá para ver el detalle")),
+              h("span",{style:{fontSize:"13px",fontWeight:"700",color:"#f87171",marginLeft:"8px"}},fmtMoney(gTotal)),
+              h("span",{style:{fontSize:"11px",color:"#475569",marginLeft:"6px"}},gOpen?"▲":"▼"));
+            head.onclick=e=>{ e.stopPropagation(); state.openGroup=gOpen?null:gKey; render(); };
+            panel.appendChild(head);
+            if(gOpen) {
+              const sub = h("div",{style:{background:"#0b0b14",borderRadius:"8px",padding:"0 10px",margin:"4px 0 8px"}});
+              [...g].sort((x,y)=>(y.date||"").localeCompare(x.date||"")).forEach(it=>sub.appendChild(mkRow(it,true)));
+              sub.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",padding:"8px 0",fontSize:"13px",fontWeight:"800",color:"#94a3b8"}},
+                h("span",{},"Total "+item.label),h("span",{style:{color:c.color}},fmtMoney(gTotal))));
+              panel.appendChild(sub);
+            }
+          } else panel.appendChild(mkRow(item,false));
         });
         // Total row
         panel.appendChild(h("div",{style:{display:"flex",justifyContent:"space-between",padding:"8px 0 2px",marginTop:"4px"}},
