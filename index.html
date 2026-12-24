@@ -221,7 +221,15 @@ let state = {
 async function loadData() {
   try {
     // Load transactions
-    const { data: txData } = await _supa.from("transactions").select("*");
+    let txData = [], from = 0, loadErr = null;
+    while(true) {
+      const { data, error } = await _supa.from("transactions").select("*").order("id",{ascending:true}).range(from, from+999);
+      if(error) { loadErr = error; console.error("Supabase load error:", error); break; }
+      txData = txData.concat(data||[]);
+      if(!data || data.length < 1000) break;
+      from += 1000;
+    }
+    if(loadErr) showSyncBanner("⚠️ No se pudieron cargar todos los datos de la nube. Recargá la página");
     if(txData && txData.length > 0) {
       const remapped = txData.map(r => ({
         id: r.id, type: r.type, date: r.date,
